@@ -2,6 +2,8 @@
 
 **Prices don't just rise. They run.**
 
+### ▶ Live app: [inflation-line.streamlit.app](https://inflation-line.streamlit.app/)
+
 Inflation Line is an interactive data story about prices in India from January 2014 to November 2026, built on official CPI data from MoSPI, including the new CPI series (base 2024) that India started using in February 2026. You move along a red line of piggy banks: every stop is one chapter, and every chapter shows the numbers through something you can drag, hover or tap.
 
 Medium article: [Prices don't just rise. They run.](https://medium.com/@shravanichavan308/prices-dont-just-rise-they-run-c03ceaad4cb1)
