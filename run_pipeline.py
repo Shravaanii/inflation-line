@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from iil import events as events_mod, forecast, global_cpi, gold, indicators, ingest, llm, official, report, stats_tests  # noqa: E402
 from iil.config import DB_PATH, OUT_DIR  # noqa: E402
+from iil.sqlfiles import script  # noqa: E402
 
 
 def main():
@@ -113,8 +114,8 @@ def main():
         con.register("tmp_df", df)
         con.execute(f"CREATE TABLE {name} AS SELECT * FROM tmp_df")
         con.unregister("tmp_df")
-    con.execute("""CREATE VIEW subgroup_latest AS SELECT * FROM subgroup_yoy
-                   WHERE date = (SELECT max(date) FROM subgroup_yoy)""")
+    for statement in script("views"):   # sql/views.sql
+        con.execute(statement)
     meta = {**fc["meta"], "pressure": pres.attrs, "built_seconds": round(time.time() - t0, 1),
             "global": glob["meta"] if glob else None, "gold": gold_facts}
     con.execute("CREATE TABLE meta AS SELECT ? AS json", [json.dumps(meta, default=str)])

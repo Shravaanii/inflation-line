@@ -18,6 +18,7 @@ import duckdb
 import pandas as pd
 
 from .config import DB_PATH, GEMINI_MODEL_DEFAULT, RBI_TARGET, RBI_UPPER
+from .sqlfiles import sql
 
 # ---------------- Gemini client ----------------
 
@@ -86,17 +87,13 @@ def gemini_available() -> bool:
 # ---------------- facts ----------------
 
 def build_facts(con: duckdb.DuckDBPyConnection) -> dict:
-    h = con.execute("""SELECT date, headline_yoy, food_yoy, nonfood_yoy, momentum_3m_saar, repo_rate, series
-                       FROM headline WHERE headline_yoy IS NOT NULL ORDER BY date DESC LIMIT 13""").df()
+    h = con.execute(sql("facts/latest_13_months")).df()
     now, yr = h.iloc[0], h.iloc[12] if len(h) > 12 else h.iloc[-1]
-    p = con.execute("SELECT pressure_index, regime FROM pressure ORDER BY date DESC LIMIT 1").fetchone()
-    best = con.execute("SELECT model, mae_all FROM forecast_scores ORDER BY mae_all LIMIT 1").fetchone()
-    fc = con.execute("""SELECT date, forecast_yoy, lower_80, upper_80 FROM forecasts
-                        WHERE is_best ORDER BY h""").df()
-    top = con.execute("""SELECT division, yoy FROM divisions_2026 WHERE date = (SELECT max(date) FROM divisions_2026)
-                         ORDER BY yoy DESC LIMIT 3""").df()
-    items = con.execute("""SELECT item, yoy FROM top_items_2026 WHERE side='high'
-                           AND date = (SELECT max(date) FROM top_items_2026) ORDER BY rank LIMIT 3""").df()
+    p = con.execute(sql("facts/pressure_now")).fetchone()
+    best = con.execute(sql("facts/best_model")).fetchone()
+    fc = con.execute(sql("facts/best_forecast")).df()
+    top = con.execute(sql("facts/top_divisions")).df()
+    items = con.execute(sql("facts/top_items")).df()
     r = lambda x: None if x is None or pd.isna(x) else round(float(x), 2)
     facts = {
         "latest_month": f"{now['date']:%B %Y}",
@@ -117,10 +114,9 @@ def build_facts(con: duckdb.DuckDBPyConnection) -> dict:
         "forecast_12m_range_80pct": [r(fc.iloc[-1]["lower_80"]), r(fc.iloc[-1]["upper_80"])] if len(fc) else None,
         "forecast_12m_month": f"{fc.iloc[-1]['date']:%B %Y}" if len(fc) else None,
     }
-    tables = {r_[0] for r_ in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    tables = {r_[0] for r_ in con.execute(sql("facts/tables")).fetchall()}
     if "global_latest" in tables:
-        g = con.execute("SELECT country, yoy, gap_to_target, latest_month FROM global_latest "
-                        "ORDER BY gap_to_target DESC").df()
+        g = con.execute(sql("facts/global_gap")).df()
         facts["global_countries_compared"] = len(g)
         facts["global_share_above_own_target_pct"] = r(100 * (g.gap_to_target > 0).mean())
     return facts
@@ -201,6 +197,9 @@ top_items_2026(date DATE, side ['high','low'], rank, item, yoy)
     -- the 5 items with the highest and lowest yearly inflation each month of 2026 (onion, silver jewellery...)
 repo_decisions(date DATE, repo_rate, change_bps, note)  -- every RBI repo rate change since 2014
 nifty_yearly(year, close, return_pct, partial BOOLEAN, note)  -- Nifty 50 yearly price return; 2026 is partial
+yearly_inflation(year, avg_inflation, avg_food, highest_month, lowest_month, months)   -- a view
+divisions_latest(division, weight, yoy, contribution_pts)   -- a view: latest month of divisions_2026
+nifty_vs_inflation(year, return_pct, avg_inflation, beat_inflation_by, partial)   -- a view
 events(month, name, headline, what, why, rbi, gained, lost, numbers, year_headlines)
     -- the story of each turning point (demonetisation, GST, lockdown, tomato summer, record low, ...)
 subgroup_yoy(date DATE, series_code, series_name, yoy)  -- 20 old-series subgroups, 2014 to Jan 2024 only
@@ -285,124 +284,81 @@ def _month_in(q: str):
 
 
 def rule_based_query(question: str) -> tuple[str, str]:
+    """Match a question to one of the built-in SQL files in sql/ask/. Placeholders are filled only with values
+    chosen in code (names from fixed lists, digits matched by the regexes), never with raw question text."""
     q = question.lower()
-    years = re.findall(r"\b(20[12]\d)\b", q)
+    years = sorted(set(re.findall(r"\b(20[12]\d)\b", q)))
     mon = _month_in(q)
 
     story_q = any(w in q for w in ("why", "what happened", "what was", "story", "explain", "cause", "reason",
                                    "tell me about", "about the"))
     if story_q:
         if "onion" in q and "2019" not in q:
-            return ("The story: Above six again", "SELECT name, headline, what, why, rbi, numbers FROM events WHERE name = 'Above six again'")
+            return ("The story: Above six again", sql("ask/event_story", name="Above six again"))
         for k, name in EVENT_WORDS.items():
             if k in q and not (k == "2014" and len(years) != 1):
-                return (f"The story: {name}", f"SELECT name, headline, what, why, rbi, numbers FROM events WHERE name = '{name}'")
+                return (f"The story: {name}", sql("ask/event_story", name=name))
         if len(years) == 1:
-            return (f"The story of {years[0]}", f"SELECT name, headline, what, why, rbi, numbers FROM events "
-                    f"WHERE (month LIKE '{years[0]}%' OR (month = 'LATEST' AND '{years[0]}' = "
-                    f"(SELECT strftime(max(date),'%Y') FROM headline)))")
+            return (f"The story of {years[0]}", sql("ask/event_of_year", year=years[0]))
     if any(w in q for w in ("demonet", "note ban", "lockdown", "tomato summer", "onion crisis", "ukraine")):
         for k, name in EVENT_WORDS.items():
             if k in q:
-                return (f"The story: {name}", f"SELECT name, headline, what, why, rbi, numbers FROM events WHERE name = '{name}'")
+                return (f"The story: {name}", sql("ask/event_story", name=name))
     if any(w in q for w in ("event", "turning point", "milestone")):
-        return ("Every turning point on the line", "SELECT month, name, headline FROM events ORDER BY month")
-
+        return ("Every turning point on the line", sql("ask/all_events"))
     if any(w in q for w in ("now", "current", "latest", "today", "this month")) and \
             not any(w in q for w in ("repo", "rbi", "gold", "nifty", "onion", "rate")):
-        return ("Inflation right now",
-                "SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS inflation_pct, round(food_yoy,2) AS food_pct, "
-                "(SELECT repo_rate FROM repo_decisions ORDER BY date DESC LIMIT 1) AS repo_now, "
-                "(SELECT strftime(max(date),'%d %b %Y') FROM repo_decisions) AS repo_since FROM headline ORDER BY date DESC LIMIT 3")
+        return ("Inflation right now", sql("ask/inflation_now"))
     if any(w in q for w in ("repo", "interest rate", "rate hike", "rate cut", "rbi", "emi")):
-        yf = f" WHERE year(date) IN ({','.join(sorted(set(years)))})" if years else ""
-        return ("RBI repo rate decisions" + (f" in {', '.join(sorted(set(years)))}" if years else " since 2014"),
-                "SELECT strftime(date,'%d %b %Y') AS decided_on, repo_rate, change_bps, note FROM repo_decisions"
-                f"{yf} ORDER BY date DESC")
+        where = f"WHERE year(date) IN ({','.join(years)})" if years else ""
+        return ("RBI repo rate decisions" + (f" in {', '.join(years)}" if years else " since 2014"),
+                sql("ask/repo_decisions", where=where))
     if any(w in q for w in ("nifty", "sensex", "stock", "share market", "market return")):
-        return ("Nifty 50 yearly return vs inflation",
-                "SELECT n.year, round(n.return_pct,1) AS nifty_return_pct, round(avg(h.headline_yoy),2) AS avg_inflation, "
-                "round(n.return_pct - avg(h.headline_yoy),1) AS beat_inflation_by FROM nifty_yearly n "
-                "JOIN headline h ON year(h.date)=n.year GROUP BY n.year, n.return_pct ORDER BY n.year DESC")
+        return ("Nifty 50 yearly return vs inflation", sql("ask/nifty_vs_inflation"))
     if "gold" in q:
-        return ("Gold vs everyday prices: what ₹10,000 became from each starting year",
-                "SELECT strftime(start,'%Y') AS from_year, round(gold_rise_pct,1) AS gold_rise_pct, "
-                "round(price_rise_pct,1) AS prices_rise_pct, CAST(round(gold_value) AS INT) AS gold_rs, "
-                "CAST(round(cash_real) AS INT) AS piggy_bank_rs FROM gold_growth ORDER BY start")
-    if any(w in q for w in ("silver", "onion", "garlic", "ginger", "tomato", "potato", "sugar", "lemon")):
-        it = next(w for w in ("silver", "onion", "garlic", "ginger", "tomato", "potato", "sugar", "lemon") if w in q)
-        return (f"{it.title()} in the monthly top-five lists of 2026",
-                f"SELECT strftime(date,'%b %Y') AS month, item, side, round(yoy,1) AS inflation_pct FROM top_items_2026 "
-                f"WHERE item ILIKE '%{it}%' ORDER BY date")
+        return ("Gold vs everyday prices: what ₹10,000 became from each starting year", sql("ask/gold_growth"))
+    items = ("silver", "onion", "garlic", "ginger", "tomato", "potato", "sugar", "lemon")
+    if any(w in q for w in items):
+        it = next(w for w in items if w in q)
+        return (f"{it.title()} in the monthly top-five lists of 2026", sql("ask/item_history", item=it))
     for k, div in DIVISION_WORDS.items():
         if k in q:
-            return (f"{div}: inflation each month of 2026",
-                    f"SELECT strftime(date,'%b %Y') AS month, round(yoy,2) AS inflation_pct, round(contribution_pts,2) AS points_added "
-                    f"FROM divisions_2026 WHERE division LIKE '{div}%' ORDER BY date")
+            return (f"{div}: inflation each month of 2026", sql("ask/division_history", division=div))
     if any(w in q for w in ("country", "countries", "global", "world", "usa", "america", "china", "japan")) and not years:
-        if True:
-            return ("Latest inflation by country vs its central-bank target",
-                    "SELECT country, round(yoy,2) AS inflation_pct, target, round(gap_to_target,2) AS gap FROM global_latest "
-                    "ORDER BY gap DESC")
+        return ("Latest inflation by country vs its central-bank target", sql("ask/global_latest"))
     if any(w in q for w in ("accura", "model", "error", "trust")):
-        return ("How accurate each forecasting model was in testing",
-                "SELECT model, round(mae_all,2) AS avg_error_pts, round(mae_h1,2) AS one_month, round(mae_h12,2) AS twelve_months "
-                "FROM forecast_scores ORDER BY mae_all")
+        return ("How accurate each forecasting model was in testing", sql("ask/model_accuracy"))
     if any(w in q for w in ("forecast", "predict", "next year", "next month", "future", "expect", "will inflation")):
-        return ("Forecast from the best model, next 12 months",
-                "SELECT strftime(date,'%b %Y') AS month, round(forecast_yoy,2) AS forecast_pct, round(lower_80,2) AS low_80, "
-                "round(upper_80,2) AS high_80 FROM forecasts WHERE is_best ORDER BY h")
+        return ("Forecast from the best model, next 12 months", sql("ask/forecast"))
     if any(w in q for w in ("what pushed", "driving", "drivers", "contribut", "which part", "basket", "divisions", "biggest")):
-        return ("What is adding to inflation right now (latest month)",
-                "SELECT division, round(weight,2) AS weight, round(yoy,2) AS inflation_pct, round(contribution_pts,2) AS points_added "
-                "FROM divisions_2026 WHERE date=(SELECT max(date) FROM divisions_2026) ORDER BY contribution_pts DESC")
+        return ("What is adding to inflation right now (latest month)", sql("ask/divisions_latest"))
     if any(w in q for w in ("fastest", "rising", "costliest", "expensive", "cheapest", "falling", "which item", "top item")):
-        return ("Items with the biggest price changes, latest month",
-                "SELECT item, side, round(yoy,1) AS inflation_pct FROM top_items_2026 "
-                "WHERE date=(SELECT max(date) FROM top_items_2026) ORDER BY yoy DESC")
+        return ("Items with the biggest price changes, latest month", sql("ask/items_latest"))
     if any(w in q for w in ("highest", "peak", "maximum", "worst", "lowest", "minimum", "record")):
         low = any(w in q for w in ("lowest", "minimum"))
         col, label = ("food_yoy", "food") if "food" in q else ("headline_yoy", "headline")
         return (f"{'Lowest' if low else 'Highest'} months for {label} inflation since 2014",
-                f"SELECT strftime(date,'%b %Y') AS month, round({col},2) AS inflation_pct FROM headline "
-                f"ORDER BY {col} {'ASC' if low else 'DESC'} LIMIT 5")
+                sql("ask/extreme_months", col=col, order="ASC" if low else "DESC"))
     if any(w in q for w in ("above 6", "breach", "over 6", "above six", "outside")):
-        return ("Months when inflation was above the RBI's 6% limit",
-                "SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS inflation_pct FROM headline "
-                "WHERE headline_yoy > 6 ORDER BY date DESC")
+        return ("Months when inflation was above the RBI's 6% limit", sql("ask/months_above_6"))
     if "pressure" in q:
-        return ("Inflation Pressure Index, last 24 months",
-                "SELECT strftime(date,'%b %Y') AS month, round(pressure_index,2) AS pressure_index, regime FROM pressure "
-                "ORDER BY date DESC LIMIT 24")
+        return ("Inflation Pressure Index, last 24 months", sql("ask/pressure"))
     if mon:
         y, m = mon
         return (f"Inflation in {['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m]} {y}",
-                f"SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS inflation_pct, round(food_yoy,2) AS food_pct, "
-                f"repo_rate FROM headline WHERE year(date)={y} AND month(date)={m}")
+                sql("ask/one_month", year=y, month=m))
     if len(years) >= 2:
-        ys = ",".join(sorted(set(years)))
-        return (f"Average inflation in {', '.join(sorted(set(years)))}",
-                f"SELECT year(date) AS year, round(avg(headline_yoy),2) AS avg_inflation, round(avg(food_yoy),2) AS avg_food, "
-                f"round(max(headline_yoy),2) AS highest_month FROM headline WHERE year(date) IN ({ys}) GROUP BY 1 ORDER BY 1")
+        return (f"Average inflation in {', '.join(years)}", sql("ask/compare_years", years=",".join(years)))
     if len(years) == 1:
-        y = years[0]
-        return (f"Monthly inflation in {y}",
-                f"SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS inflation_pct, round(food_yoy,2) AS food_pct, "
-                f"repo_rate FROM headline WHERE year(date)={y} ORDER BY date")
+        return (f"Monthly inflation in {years[0]}", sql("ask/one_year", year=years[0]))
     if "food" in q:
-        return ("Food vs headline inflation, last 24 months",
-                "SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS headline, round(food_yoy,2) AS food "
-                "FROM headline ORDER BY date DESC LIMIT 24")
+        return ("Food vs headline inflation, last 24 months", sql("ask/food_vs_headline"))
     if any(w in q for w in ("average", "each year", "yearly", "per year")):
-        return ("Average inflation each year",
-                "SELECT year(date) AS year, round(avg(headline_yoy),2) AS avg_inflation, count(*) AS months FROM headline "
-                "GROUP BY 1 ORDER BY 1")
+        return ("Average inflation each year", sql("ask/yearly_average"))
     return DEFAULT_RULE
 
 
-DEFAULT_RULE = ("Headline and food inflation, last 12 months",
-                "SELECT strftime(date,'%b %Y') AS month, round(headline_yoy,2) AS headline, round(food_yoy,2) AS food "
-                "FROM headline ORDER BY date DESC LIMIT 12")
+DEFAULT_RULE = ("Headline and food inflation, last 12 months", sql("ask/last_12_months"))
 
 
 def _summarise(title: str, table: pd.DataFrame) -> str:

@@ -13,6 +13,7 @@ from pathlib import Path
 from . import llm, personal, story, tools
 from .appdata import (basket_data, facts, forecast_data, gold_data, has_table, item_extremes, meta, monthly,
                       needle_data, needle_stats, q, reins_data, series_data, shocks_data)
+from .sqlfiles import sql
 from .theme import foot, header
 
 CHAPTERS = [  # (key, index label, title, description, url)
@@ -71,13 +72,7 @@ def _extremes_html() -> str:
 <div class="xd"><span>▼</span><b>{v2}</b><i>{html.escape(str(n2))}</i></div></div>""")
     onion = t[(t["item"] == "Onion")]
     trail = " → ".join(f"{d:%b} {v:+.0f}%" for d, v in zip(onion.date, onion.yoy))
-    return f"""<style>
-.xgrid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px}}
-.xcard{{background:#1B1B1B;color:#fff;border-radius:6px;padding:10px 12px;font-family:'Courier New',monospace}}
-.xm{{font-size:11px;letter-spacing:2px;color:#F2C230;text-transform:uppercase;margin-bottom:6px}}
-.xu,.xd{{display:flex;align-items:baseline;gap:6px;margin:2px 0}} .xu span{{color:#FF6B6B}} .xd span{{color:#6FB3FF}}
-.xu b,.xd b{{font-size:18px}} .xu b{{color:#FF6B6B}} .xd b{{color:#6FB3FF}} .xcard i{{font-style:normal;font-size:12px;color:#ddd}}
-</style>
+    return f"""
 <div class="label" style="margin-top:30px">2026, item by item: the biggest riser and the biggest faller each month</div>
 <div class="xgrid">{''.join(cards)}</div>
 <div class="say" style="max-width:none;margin-top:14px">The onion trail of 2026: {trail}. In January onions were
@@ -101,10 +96,7 @@ def _cards(items) -> str:
         f"<div><b>{html.escape(str(v))}</b><span>{html.escape(k)}</span></div>" for v, k in items) + "</div>"
 
 
-CARD_CSS = """<style>.ncards{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:22px 0 10px}
-.ncards div{border:2.5px solid #1B1B1B;border-radius:8px;padding:12px 14px;background:#fff}
-.ncards b{display:block;font-family:'Noto Serif Display',serif;font-weight:900;font-size:30px}
-.ncards span{font-size:12.5px;color:#5E5850;line-height:1.35;display:block}</style>"""
+CARD_CSS = ""  # styles live in web/css/pages.css
 
 
 def needle():
@@ -137,7 +129,7 @@ def reins():
            "their feet. 2026 is the average of the eleven months so far.")
     d = reins_data()
     story.reins(d)
-    n = q("SELECT * FROM nifty_yearly ORDER BY year")
+    n = q(sql("app/nifty_all"))
     h = monthly()
     first, last = n.iloc[0], n.iloc[-1]
     start_close = float(first.close / (1 + first.return_pct / 100))
@@ -158,7 +150,7 @@ year when prices rise, as in 2026, when foreign investors pulled money out and o
         (f"₹{10000 * nifty_x:,.0f}", "₹10,000 in the Nifty at the end of 2013, today (price only, no dividends)"),
         (f"₹{10000 * price_x:,.0f}", "what you'd need today to buy what ₹10,000 bought in Jan 2014"),
         (f"{last.return_pct:+.1f}%", "Nifty in 2026 so far, after falling about 13% by September"),
-        (f"{q('SELECT round(avg(return_pct),1) FROM nifty_yearly WHERE NOT partial').iloc[0,0]}%",
+        (f"{q(sql("app/nifty_avg_return")).iloc[0,0]}%",
          "average yearly Nifty return, 2014–2025"),
     ]), unsafe_allow_html=True)
     foot("Yearly average of official headline CPI. Nifty 50 year-end closes (NSE), price index without dividends; 2026 "
@@ -195,7 +187,7 @@ def world():
                     "pipeline again.</div>", unsafe_allow_html=True)
         return
     import plotly.graph_objects as go
-    g = q("SELECT * FROM global_latest ORDER BY gap_to_target")
+    g = q(sql("app/global_latest"))
     fig = go.Figure(go.Bar(y=g.country, x=g.gap_to_target, orientation="h",
                            marker_color=["#F2C230" if c == "India" else ("#BC002D" if v > 0 else "#2B6CB0")
                                          for c, v in zip(g.country, g.gap_to_target)],
@@ -213,8 +205,8 @@ def next_stop():
            "Four forecasting models were tested on the past: at each of 24 months, each model only saw data up to "
            "that month and had to predict the next twelve. The one with the smallest errors draws the dashed line.")
     story.forecast(forecast_data())
-    sc = q("SELECT * FROM forecast_scores ORDER BY mae_all")
-    stab = q("SELECT mae_all FROM stability")
+    sc = q(sql("app/forecast_scores"))
+    stab = q(sql("app/stability"))
     best, naive = sc.iloc[0], sc[sc.model.str.startswith("Naive")].mae_all.iloc[0]
     rows = "".join(f"<tr><td>{html.escape(r.model)}</td><td>{r.mae_all:.2f}</td><td>{r.mae_h1:.2f}</td>"
                    f"<td>{r.mae_h12:.2f}</td></tr>" for r in sc.itertuples())
@@ -249,15 +241,7 @@ def your_inflation():
            "personal inflation rate is worked out from what you actually spend on, using the latest official prices.")
     cats = "".join(f"<div class='chip'><b>{html.escape(c)}</b><span>{html.escape(personal.CATEGORY_HELP[c])}</span></div>"
                    for c in personal.CATEGORIES)
-    st.markdown(f"""<style>
-.step{{display:flex;gap:12px;align-items:center;margin:26px 0 10px}} .step i{{font-style:normal;background:#1B1B1B;color:#F2C230;
- font-weight:700;border-radius:50%;width:30px;height:30px;display:grid;place-items:center}} .step b{{font-size:17px}}
-.chips{{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}}
-.chip{{border:2px solid #1B1B1B;border-radius:8px;padding:8px 10px;background:#fff}} .chip b{{display:block;font-size:13px}}
-.chip span{{font-size:11.5px;color:#5E5850;line-height:1.3}}
-.colspec{{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff}} .colspec td,.colspec th{{border:1.5px solid #1B1B1B;padding:6px 10px;text-align:left}}
-.colspec th{{background:#F2C230}}
-</style>
+    st.markdown(f"""
 <div class="step"><i>1</i><b>What your file should look like</b></div>
 <table class="colspec"><tr><th>Date</th><th>Narration / Description</th><th>Withdrawal Amt / Debit / Amount</th></tr>
 <tr><td>05/11/2026</td><td>UPI/DR/412398765432/SWIGGY/YESB/swiggy@ybl</td><td>349.00</td></tr>
@@ -311,7 +295,7 @@ account holder's name, are skipped. Money coming in (salary, refunds) is ignored
         st.session_state["tx_cat"] = personal.categorise(tx)
     tx = st.session_state["tx_cat"]
 
-    divs = q("SELECT date, code, yoy FROM divisions_2026")
+    divs = q(sql("app/division_inflation"))
     h = monthly()
     official, food = float(h.headline_yoy.iloc[-1]), float(h.food_yoy.iloc[-1])
     latest = f"{h.date.iloc[-1]:%B %Y}"
@@ -378,41 +362,7 @@ COINS = ["What is inflation right now?", "Why did onion prices rise?", "What pus
          "When was inflation lowest?", "What did the RBI do in 2026?", "Did the Nifty beat inflation?",
          "What happened during demonetisation?", "Did gold beat inflation?", "What will inflation be next year?",
          "Compare 2020 and 2026"]
-COIN_CSS = """<style>
-.counter{position:relative;background:#1B1B1B;border-radius:14px 14px 0 0;padding:16px 24px 0;margin-top:6px;color:#fff;overflow:hidden}
-.counter .sign{display:flex;justify-content:space-between;align-items:center}
-.counter .sign b{font-family:'Noto Serif Display',serif;font-size:26px;letter-spacing:2px;color:#F2C230}
-.token{font-family:'Courier New',monospace;background:#000;border:2px solid #444;border-radius:6px;padding:6px 14px;
- color:#FF3B3B;font-size:22px;letter-spacing:4px;text-shadow:0 0 8px #FF3B3B}
-.token small{display:block;font-size:9px;letter-spacing:2px;color:#888;text-shadow:none}
-.lamp{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:1px;color:#ccc}
-.lamp i{width:12px;height:12px;border-radius:50%;display:inline-block}
-.glass{margin-top:14px;height:30px;background:repeating-linear-gradient(90deg,#2a2a2a 0 2px,transparent 2px 90px);
- border-top:3px solid #F2C230}
-.ledge{background:#8A6A3B;height:16px;border-radius:0 0 10px 10px;margin-bottom:22px;box-shadow:0 6px 0 #6b5230}
-.st-key-coins [data-testid="stButtonGroup"] button{border-radius:999px!important;
- background:radial-gradient(circle at 35% 30%,#FFF3B0,#F2C230 45%,#C99A12 100%)!important;border:3px solid #8A6A3B!important;
- color:#3d2c00!important;font-weight:700!important;padding:12px 18px!important;box-shadow:0 3px 0 #8A6A3B,inset 0 0 0 4px rgba(255,255,255,.35)!important;
- transition:transform .15s!important}
-.st-key-coins [data-testid="stButtonGroup"] button:hover{transform:translateY(-3px) rotate(-2deg)!important}
-.st-key-coins [data-testid="stButtonGroup"] button[aria-checked="true"],.st-key-coins [data-testid="stButtonGroup"] button[aria-pressed="true"]{background:radial-gradient(circle at 35% 30%,#ffd6dc,#BC002D 50%,#7a001c)!important;color:#fff!important}
-.slip{border:2px dashed #1B1B1B;border-radius:6px;padding:4px 16px 2px;background:#FFFDF6;margin-top:10px}
-.slip .h{display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:#5E5850;padding-top:8px}
-@keyframes print{from{clip-path:inset(0 0 100% 0);transform:translateY(-14px)}to{clip-path:inset(0 0 0 0);transform:none}}
-.receipt{max-width:700px;margin:20px auto 0;background:#fff;padding:22px 28px 34px;font-family:'Courier New',monospace;position:relative;
- box-shadow:0 2px 0 #E5DED2,8px 10px 0 rgba(0,0,0,.07);border:1px solid #E5DED2;animation:print 1.1s ease-out;
- -webkit-mask:radial-gradient(circle 7px at 50% 100%,transparent 6px,#000 7px) 0 0/18px 100% repeat-x}
-.receipt .c{text-align:center} .receipt hr{border:none;border-top:2px dashed #1B1B1B;margin:12px 0}
-.receipt .lbl{font-size:11px;color:#5E5850;letter-spacing:2px} .receipt .ans{font-weight:700;font-size:15.5px;line-height:1.5;margin:4px 0 12px;font-family:Inter,sans-serif}
-.rcpt td,.rcpt th{padding:3px 8px!important;border:none!important;text-align:left;font-size:12.5px} .rcpt tr:nth-child(even){background:#FAF7F2}
-.stamp{position:absolute;right:22px;top:70px;transform:rotate(-14deg);border:3px solid;border-radius:6px;padding:4px 10px;
- font-weight:900;letter-spacing:2px;font-size:13px;opacity:.85;font-family:Inter,sans-serif}
-.st-key-slip button[data-testid="stBaseButton-secondaryFormSubmit"]{background:#BC002D!important;color:#fff!important;
- border:2.5px solid #1B1B1B!important;border-radius:6px!important;font-weight:700!important;letter-spacing:1px;box-shadow:4px 4px 0 #1B1B1B!important}
-.st-key-slip button[data-testid="stBaseButton-secondaryFormSubmit"]:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 #1B1B1B!important}
-.stubs{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px} .stubs span{font-family:'Courier New',monospace;font-size:12px;
- border:1.5px solid #1B1B1B;border-left:6px solid #F2C230;padding:5px 9px;background:#fff}
-</style>"""
+COIN_CSS = ""  # styles live in web/css/pages.css
 
 
 def _sparkline(table: pd.DataFrame) -> str:
@@ -506,7 +456,7 @@ def ask():
 # ------------------------------------------------------------------ toolkit
 @st.cache_data(show_spinner=False)
 def _index():
-    h = q("SELECT date, linked_index FROM headline WHERE linked_index IS NOT NULL ORDER BY date")
+    h = q(sql("app/linked_index"))
     return pd.DataFrame({"GEN": h.linked_index.values}, index=pd.to_datetime(h.date))
 
 

@@ -1,0 +1,10 @@
+<!-- basket: layout of the panel; story_js/basket.js draws into it -->
+<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:30px;margin-bottom:12px">
+<div><div class="label">Month</div><div class="serif" style="font-weight:900;font-size:30px" id="bm">–</div></div>
+<div style="flex:1;max-width:520px"><input type="range" id="bs" min="0" max="0" value="0"><div class="ticks"><span>Jan 2026</span><span>Apr</span><span>Jul</span><span>Latest</span></div></div>
+<div style="text-align:right"><div class="label">Headline inflation</div><div class="serif" style="font-weight:900;font-size:30px;color:#BC002D" id="bh">–</div></div></div>
+<div class="stage" id="bStage"><svg id="bsvg" viewBox="0 0 1160 440" width="100%"></svg><div class="pop" id="bPop"></div></div>
+<div class="hint">Hover over a block · drag the month</div>
+<div class="label" style="margin-top:20px">Where the headline number comes from: points each part adds</div>
+<div class="cbar" id="cbar"></div>
+<div class="label" style="margin-top:22px">This month's extremes: the five items rising fastest and the five falling most</div><div class="tagsgrid" id="tags"></div>

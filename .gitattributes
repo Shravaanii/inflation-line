@@ -1,0 +1,4 @@
+# Count the project's SQL files in GitHub's language bar (GitHub skips SQL by default)
+*.sql linguist-detectable=true linguist-language=SQL
+# Generated outputs are not hand-written code
+outputs/** linguist-generated=true

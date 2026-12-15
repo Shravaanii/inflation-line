@@ -10,6 +10,7 @@ import streamlit as st
 
 from . import llm
 from .config import DB_PATH
+from .sqlfiles import sql
 
 from .events import EVENTS
 
@@ -41,12 +42,12 @@ def q(sql: str) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def has_table(name: str) -> bool:
-    return bool(len(q(f"SELECT 1 FROM information_schema.tables WHERE table_name = '{name}'")))
+    return bool(len(q(sql("app/table_exists", name=name))))
 
 
 @st.cache_data(show_spinner=False)
 def meta() -> dict:
-    return json.loads(q("SELECT json FROM meta").iloc[0, 0])
+    return json.loads(q(sql("app/meta")).iloc[0, 0])
 
 
 @st.cache_data(show_spinner=False)
@@ -65,18 +66,15 @@ def _r(x, d=2):
 @st.cache_data(show_spinner=False)
 def monthly() -> pd.DataFrame:
     """Official headline and food inflation, Jan 2014 - latest (old series to Dec 2025, new from Jan 2026)."""
-    return q("SELECT * FROM headline WHERE headline_yoy IS NOT NULL ORDER BY date")
+    return q(sql("app/headline"))
 
 
 @st.cache_data(show_spinner=False)
 def month_extra() -> list:
     """Per month: [month, fastest riser, its inflation, food, second value, label of second value]."""
-    old = q("""WITH r AS (SELECT date, series_name, yoy, row_number() OVER (PARTITION BY date ORDER BY yoy DESC) k
-                          FROM subgroup_yoy)
-               SELECT r.date, r.series_name, r.yoy, i.core_yoy FROM r JOIN indicators i ON i.date = r.date
-               WHERE k = 1 ORDER BY r.date""")
+    old = q(sql("app/fastest_riser_by_month"))
     riser = {d: (n, y, c) for d, n, y, c in old.itertuples(index=False)}
-    top = q("SELECT date, item, yoy FROM top_items_2026 WHERE side='high' AND rank=1")
+    top = q(sql("app/top_item_by_month"))
     riser.update({d: (n, y, None) for d, n, y in top.itertuples(index=False)})
     rows = []
     for d, f, nf in monthly()[["date", "food_yoy", "nonfood_yoy"]].itertuples(index=False):
@@ -113,7 +111,7 @@ def needle_data() -> dict:
     years = sorted({s[0][:4] for s in d["S"] if s[0] >= "2015-01"})
     ticks = [mname(first)] + years[2:-1:3] + [mname(d["S"][-1][0])]
     repo = {f"{dt:%Y-%m}": _r(r) for dt, r in zip(h.date, h.repo_rate)}
-    dec = q("SELECT date, repo_rate, change_bps, note FROM repo_decisions ORDER BY date")
+    dec = q(sql("app/repo_decisions"))
     decisions = [[f"{dt:%Y-%m-%d}", float(r), int(c), n] for dt, r, c, n in dec.itertuples(index=False)]
     return {**d, "REPO": repo, "DEC": decisions, "ticks": {"nticks": ticks}}
 
@@ -129,7 +127,7 @@ def needle_stats() -> dict:
             break
         run += 1
     since = h[h.date >= "2016-10-01"]  # inflation targeting with the MPC
-    repo_now = float(q("SELECT repo_rate FROM repo_decisions ORDER BY date DESC LIMIT 1").iloc[0, 0])
+    repo_now = float(q(sql("app/repo_now")).iloc[0, 0])
     return {"latest": f"{last.date:%B %Y}", "headline": float(last.headline_yoy), "repo": repo_now,
             "real": repo_now - float(last.headline_yoy), "months_above": int((since.headline_yoy > 6).sum()),
             "months_below": int((since.headline_yoy < 2).sum()), "months": len(since),
@@ -143,20 +141,17 @@ def reins_data() -> dict:
     yr = ind.assign(y=ind.date.dt.year).groupby("y")
     counts = yr.size()
     YA = [[f"{y}{'*' if counts[y] < 12 else ''}", _r(v)] for y, v in yr.headline_yoy.mean().items() if counts[y] >= 6]
-    old = q("""WITH a AS (SELECT strftime(date,'%Y') y, series_name, avg(yoy) v, count(*) n FROM subgroup_yoy GROUP BY 1,2),
-                    r AS (SELECT *, row_number() OVER (PARTITION BY y ORDER BY v DESC) k FROM a WHERE n >= 12)
-               SELECT y, series_name, round(v,1) FROM r WHERE k = 1 ORDER BY y""").values.tolist()
-    top = q("""SELECT strftime(date,'%Y') y, item, round(avg(yoy),1) v, count(*) n FROM top_items_2026
-               WHERE side='high' GROUP BY 1,2 ORDER BY n DESC, v DESC LIMIT 1""").values.tolist()
+    old = q(sql("app/fastest_subgroup_by_year")).values.tolist()
+    top = q(sql("app/top_item_of_2026")).values.tolist()
     YX = old + [[t[0], t[1], t[2]] for t in top]
-    core = q("SELECT strftime(date,'%Y') y, avg(core_yoy) c, count(*) n FROM indicators WHERE core_yoy IS NOT NULL GROUP BY 1")
+    core = q(sql("app/core_by_year"))
     core = {y: c for y, c, n in core.itertuples(index=False) if n >= 12}
     YF = [[str(y), _r(f), _r(core.get(str(y)))] for y, f in yr.food_yoy.mean().items()]
     ev = {}
     for e in EVENTS:
         y = (f"{ind.date.iloc[-1]:%Y}" if e["month"] == "LATEST" else e["month"][:4])
         ev[y + ("*" if counts.get(int(y), 12) < 12 else "")] = f'{e["name"]}: {e["short"]}'
-    n = q("SELECT year, return_pct, close, partial FROM nifty_yearly ORDER BY year")
+    n = q(sql("app/nifty_yearly"))
     avg = dict(zip(yr.headline_yoy.mean().index, yr.headline_yoy.mean()))
     NIFTY = [[str(y), _r(r, 1), _r(c, 0), bool(p), _r(r - avg.get(y, np.nan), 1)]
              for y, r, c, p in n.itertuples(index=False) if y in avg]
@@ -167,8 +162,8 @@ def reins_data() -> dict:
 
 @st.cache_data(show_spinner=False)
 def basket_data() -> dict:
-    d = q("SELECT * FROM divisions_2026 ORDER BY date, code")
-    g = q("SELECT date, headline_yoy FROM headline WHERE series='base 2024'")
+    d = q(sql("app/divisions_2026"))
+    g = q(sql("app/headline_new_series"))
     head = {f"{dt:%Y-%m}": _r(v) for dt, v in g.itertuples(index=False)}
     months, gy = [], {}
     for dt, part in d.groupby("date"):
@@ -178,7 +173,7 @@ def basket_data() -> dict:
     first = d[d.date == d.date.min()]
     groups = {str(c): {"name": n, "short": DIV_SHORT.get(c, n), "weight": float(w), "note": DIV_NOTES.get(c, "")}
               for c, n, w in first[["code", "division", "weight"]].itertuples(index=False)}
-    t = q("SELECT date, side, rank, item, yoy FROM top_items_2026 ORDER BY date, side, rank")
+    t = q(sql("app/item_extremes_2026"))
     sy = {}
     for dt, part in t.groupby("date"):
         hi = part[part.side == "high"].sort_values("rank")
@@ -189,7 +184,7 @@ def basket_data() -> dict:
 
 @st.cache_data(show_spinner=False)
 def shocks_data() -> dict:
-    a = q("SELECT date, series_name, mom_change, usual_for_month, robust_z FROM anomalies ORDER BY date")
+    a = q(sql("app/anomalies"))
     rows = [[f"{d:%Y-%m}", n, _r(m, 2), _r(u, 2), _r(z, 2), ANOMALY_CONTEXT.get((n, f"{d:%Y-%m}"), "")]
             for d, n, m, u, z in a.itertuples(index=False)]
     cats = (a.groupby("series_name").robust_z.apply(lambda z: z.abs().max()).sort_values(ascending=False).index.tolist())
@@ -208,14 +203,14 @@ def shocks_data() -> dict:
 
 @st.cache_data(show_spinner=False)
 def item_extremes() -> pd.DataFrame:
-    return q("SELECT date, side, rank, item, yoy FROM top_items_2026 ORDER BY date, side, rank")
+    return q(sql("app/item_extremes_2026"))
 
 
 @st.cache_data(show_spinner=False)
 def gold_data() -> dict | None:
     if not has_table("gold"):
         return None
-    g = q("SELECT date, inr_per_10g, cpi FROM gold ORDER BY date")
+    g = q(sql("app/gold_monthly"))
     base = g[g.date == "2014-01-01"]
     if not len(base):
         return None
@@ -223,7 +218,7 @@ def gold_data() -> dict | None:
     g = g[g.date >= "2014-01-01"]
     lines = [[f"{d:%Y-%m}", _r(100 * v / gb, 1), None if pd.isna(c) else _r(100 * c / cb, 1), _r(v, 0)]
              for d, v, c in g.itertuples(index=False)]
-    gt = q("SELECT * FROM gold_growth ORDER BY start")
+    gt = q(sql("app/gold_growth"))
     growth = [{"start": f"{r.start:%Y-%m}", "end": f"{r.end:%Y-%m}", "gold_value": float(r.gold_value),
                "gold_real": float(r.gold_real), "cash_real": float(r.cash_real),
                "price_rise_pct": float(r.price_rise_pct), "gold_rise_pct": float(r.gold_rise_pct)}
@@ -236,7 +231,7 @@ def forecast_data() -> dict:
     ind = monthly().tail(36)
     hist = [[f"{d:%Y-%m}", _r(h), _r(f), _r(nf)] for d, h, f, nf in
             zip(ind.date, ind.headline_yoy, ind.food_yoy, ind.nonfood_yoy)]
-    fc = q("SELECT date, forecast_yoy, lower_80, upper_80 FROM forecasts WHERE is_best ORDER BY h")
+    fc = q(sql("app/best_forecast"))
     allm = monthly().set_index("date").headline_yoy
     rows = []
     for d, f, lo, hi in fc.itertuples(index=False):

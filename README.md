@@ -115,6 +115,17 @@ Until it runs once, the Newsroom page says the press hasn't run yet.
 - Uploaded statements are processed only in the user's session and are never saved.
 - Nothing in this app is financial advice.
 
+## Languages used
+
+| Language | What it does here |
+|---|---|
+| **Python** | Data pipeline, statistics, forecasting, the transaction sorter and the Streamlit app |
+| **SQL** | Every number in the app comes from a DuckDB query in `sql/`: chapter data (`sql/app`), the Ask page's built-in answers (`sql/ask`), the summary facts (`sql/facts`) and the database views (`sql/views.sql`) |
+| **JavaScript** | The interactive charts (`src/iil/story_js/`) |
+| **HTML** | Panel layouts (`src/iil/web/html/`) |
+| **CSS** | The look of the site: piggy-bank navigation, paper style, receipt, cards (`src/iil/web/css/`) |
+| YAML, TOML | The every-2-days news job (GitHub Actions) and Streamlit settings |
+
 ## Project structure
 
 ```
@@ -132,8 +143,12 @@ src/iil/
   global_cpi.py         optional world comparison
   tools.py              Toolkit: raise vs inflation
   llm.py                Ask: Gemini text-to-SQL with checks, and built-in queries
-  appdata.py            cached read-only queries for the app
-  pages.py, story.py, theme.py, story_js/   the pages and their illustrated panels
+  appdata.py            cached read-only queries for the app (SQL in sql/app)
+  sqlfiles.py           loads the .sql files
+  pages.py, story.py, theme.py   the pages and their illustrated panels
+  story_js/             JavaScript for the interactive charts
+  web/css, web/html     styles and panel layouts
+sql/                    all SQL queries and views
 scripts/fetch_news.py   Newsroom headline fetcher
 .github/workflows/      the every-2-days news job
 data/official/          official figures 2024–2026, repo rate, Nifty (with SOURCES.md)

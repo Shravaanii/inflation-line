@@ -1,0 +1,38 @@
+/* The Streamlit page: piggy-bank navigation and widgets in the paper style */
+.iln-logo,.iln-logo:hover{text-decoration:none!important} .iln-logo span{color:#1B1B1B!important}
+html,body,.stApp,:where(.stApp) :where(p,div,label,input,button,li,td,th,a){font-family:'Inter',system-ui,sans-serif}
+[data-testid="stIconMaterial"],[data-testid="stExpanderIcon"] span,span[translate="no"]{font-family:'Material Symbols Rounded'!important}
+.stApp{background:#FAF7F2}
+header[data-testid="stHeader"]{display:none}
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"]{display:none}
+.block-container{padding-top:0!important;max-width:1260px!important;padding-left:2.2rem!important;padding-right:2.2rem!important}
+#MainMenu,footer{visibility:hidden}
+iframe{border:none}
+/* piggy-bank navigation */
+.iln-nav{position:sticky;top:0;z-index:999;background:rgba(250,247,242,.96);backdrop-filter:blur(6px);border-bottom:3px solid #1B1B1B;margin:0 -2.2rem 18px;padding:12px 2.2rem 8px}
+.iln-in{display:flex;align-items:center;gap:28px}
+.iln-logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:2px;font-size:13px;white-space:nowrap;color:#1B1B1B;text-decoration:none!important}
+.iln-logo b{background:#BC002D;color:#fff;padding:3px 7px;border-radius:3px;letter-spacing:1px}
+.track{flex:1;position:relative;height:64px}
+.track:before{content:"";position:absolute;left:0;right:0;top:30px;height:5px;background:#BC002D;border-radius:3px;z-index:0}
+.stops{position:absolute;inset:0;display:flex;justify-content:space-between}
+.stop{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;text-decoration:none!important;color:#5E5850!important}
+.stop span{font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;white-space:nowrap}
+.pig{width:46px;height:38px;overflow:visible;transition:transform .25s}
+.pig .body,.pig .ear{fill:#F6D7C8;stroke:#1B1B1B;stroke-width:1.8;stroke-linejoin:round}
+.pig .slot,.pig .eye{fill:#1B1B1B} .pig .tail{stroke:#1B1B1B;stroke-width:1.8;stroke-linecap:round}
+.pig .coin{fill:#F2C230;stroke:#1B1B1B;stroke-width:1.5;opacity:0;transform:translateY(-10px)}
+.stop:hover .pig{animation:wiggle .5s ease}
+@keyframes wiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-9deg)}75%{transform:rotate(9deg)}}
+.stop.on .pig .body,.stop.on .pig .ear{fill:#BC002D} .stop.on .pig .slot,.stop.on .pig .eye{fill:#fff} .stop.on span{color:#A8001F}
+.stop.on .pig .coin{animation:drop 1.6s ease-in infinite}
+@keyframes drop{0%{opacity:0;transform:translateY(-14px)}25%{opacity:1;transform:translateY(-8px)}70%{opacity:1;transform:translateY(4px)}100%{opacity:0;transform:translateY(8px)}}
+@media (max-width:1100px){.stop span{display:none} .iln-logo span{display:none}}
+/* streamlit widgets in the paper style */
+.stButton>button,.stDownloadButton>button{border:2.5px solid #1B1B1B!important;border-radius:999px!important;font-weight:700!important;letter-spacing:1px;text-transform:uppercase;font-size:13px!important;background:transparent!important;color:#1B1B1B!important}
+.stButton>button:hover,.stDownloadButton>button:hover{background:#1B1B1B!important;color:#FAF7F2!important}
+[data-testid="stFileUploaderDropzone"]{background:#fff!important;border:2px dashed #1B1B1B!important;border-radius:14px!important}
+.stTextInput input{background:#fff!important;border:2px solid #1B1B1B!important;border-radius:10px!important;font-size:17px!important}
+[data-testid="stDataFrame"],[data-testid="stDataEditor"]{border:2px solid #1B1B1B;border-radius:10px}
+div[data-testid="stPills"] button{border:2px solid #1B1B1B!important;border-radius:999px!important;background:#F2C230!important;color:#1B1B1B!important;font-weight:700!important}
+.stAlert{border-radius:12px}
