@@ -1,0 +1,15 @@
+year,close,partial,note
+2013,6304.00,False,
+2014,8282.70,False,
+2015,7946.35,False,
+2016,8185.80,False,
+2017,10530.70,False,
+2018,10862.55,False,
+2019,12168.45,False,
+2020,13981.75,False,
+2021,17354.05,False,
+2022,18105.30,False,
+2023,21731.40,False,
+2024,23644.80,False,
+2025,26129.60,False,
+2026,25921.80,True,Close on 11 Dec 2026 (year not over)
